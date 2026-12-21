@@ -375,33 +375,26 @@ stratification.</p>
 installed:</p>
 <ul>
 <li>Git</li>
-<li>RStudio</li>
+<li>R version 4.5.2</li>
 <li>Conda</li>
 </ul>
 </div>
 <div id="clone-the-repository" class="section level3">
 <h3>Clone the Repository</h3>
+<p>Open RStudio and run the below commands in the Terminal.</p>
 <pre class="bash"><code>git clone &lt;repository-url&gt;
 cd &lt;repository-name&gt;</code></pre>
 </div>
 <div id="create-and-activate-the-environment" class="section level3">
 <h3>Create and Activate the Environment</h3>
-<pre class="bash"><code>conda env create -f environment.yml
-conda activate &lt;environment-name&gt;
-which R</code></pre>
-<p>*The final command displays the path to the R executable that needs
-to be copied to use in the next section. On Windows, “where” should be
-used in place of “which”</p>
+<p>Run the below command in the RStudio Console.</p>
+<pre class="r"><code>renv::restore()</code></pre>
 </div>
 </div>
 <div id="code-execution" class="section level2">
 <h2>Code Execution</h2>
-<ol style="list-style-type: decimal">
-<li>Open the lms_analysis.Rmd file from within RStudio.</li>
-<li>Navigate to Tools → Global Options → General → R version →
-Change</li>
-<li>Execute each code chunk in order.</li>
-</ol>
+<p>Open the lms_analysis.Rmd file. Select Knit to run all analysis
+steps, or alternatively execute each code chunk in order.</p>
 </div>
 </div>
 

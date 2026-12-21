@@ -3,10 +3,6 @@ GDCdata/
 MANIFEST*txt
 *.rds
 
-# renv files
-renv/
-.Rprofile
-
 # History files
 .Rhistory
 .Rapp.history
