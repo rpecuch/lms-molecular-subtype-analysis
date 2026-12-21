@@ -28,6 +28,12 @@ cd <repository-name>
 
 ### Create and Activate the Environment
 
+If the renv package has not already been installed, run the below command in the RStudio Console.
+
+```R
+install.packages("renv")
+```
+
 Run the below command in the RStudio Console. The necessary dependencies will be installed in an isolated environment.
 
 ```R
