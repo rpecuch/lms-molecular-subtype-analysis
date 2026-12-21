@@ -207,6 +207,21 @@ save_plot_png(
 )
 ```
 
+## Batch Correction
+
+```{r}
+# Display barcodes, with center and sample/vial extracted
+sarc_samples <- sarc_samples %>%
+  mutate(
+    center = substring(barcode, nchar(barcode)-1),
+    sample_and_vial = substr(barcode, 14, 16)
+  )
+# Demonstrate why no further batch correction was applied
+print("Breakdown of centers and vials:")
+table(sarc_samples$center)
+table(sarc_samples$sample_and_vial)
+```
+
 ## Principal Component Analysis
 
 PCA between groups with top 1000 genes of highest variance.
@@ -226,6 +241,12 @@ summary(pca_all)$importance[, 1:10]
 # Plot 2D
 pca_all_code <- quote({
   plot(pca_all$x[,1:2], col=as.numeric(group))
+  
+  legend("topright",
+       legend = levels(as.factor(group)),
+       col = 1:length(levels(as.factor(group))),
+       pch = 19,
+       title = "Group")
 })
 eval(pca_all_code)
 # Save plot
@@ -233,7 +254,7 @@ save_plot_png(
   plot_fun = function(){
     eval(pca_all_code)
   },
-  filename = "pca_lms_vs_other.png"
+  filename = "tlfs/pca_lms_vs_other.png"
 )
 ```
 
@@ -242,17 +263,6 @@ save_plot_png(
 Differential gene expression analysis between LMS and other sarcoma subtypes.
 ```{r}
 library(limma)
-
-# Display barcodes, with center and sample/vial extracted
-sarc_samples <- sarc_samples %>%
-  mutate(
-    center = substring(barcode, nchar(barcode)-1),
-    sample_and_vial = substr(barcode, 14, 16)
-  )
-# Demonstrate why no further batch correction was applied
-print("Breakdown of centers and vials:")
-table(sarc_samples$center)
-table(sarc_samples$sample_and_vial)
 
 # Fit linear models
 fit <- lmFit(dge_norm_log, design)
