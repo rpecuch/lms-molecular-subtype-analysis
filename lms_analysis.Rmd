@@ -46,6 +46,11 @@ if (file.exists("tcga_transcriptome_data.rds")){
 
 Assess data quality.
 ```{r}
+library(SummarizedExperiment)
+library(gt)
+library(dplyr)
+library(stringr)
+
 # Define diagnosis grouping function
 add_diag_cat <- function(df){
   # LMS or other
@@ -73,6 +78,21 @@ output_table <- function(table, title, subtitle, caption, file_name){
   gtsave(tbl, file_name)
 }
 
+# Save image of plot
+save_plot_png <- function(plot_fun, filename,
+                          width = 6, height = 5, dpi = 300) {
+  
+  png(filename,
+      width = width,
+      height = height,
+      units = "in",
+      res = dpi)
+  
+  plot_fun()
+  
+  dev.off()
+}
+
 # Show why differential expression between normal vs tumor not appropriate for this data
 sample_info <- as.data.frame(colData(tcga_data))
 print("Breakdown of tissue types:")
@@ -82,8 +102,8 @@ output_table(
   table = table(sample_info$tissue_type),
   title = "TCGA-SARC Tissue Types",
   subtitle = "",
-  caption = "Figure 1",
-  file_name = "tlfs/table_1.png"
+  caption = "",
+  file_name = "tlfs/tcga_sarc_tissue_types.png"
 )
 
 # Analyze sample sizes by diagnosis. purpose to show breakdown of histological subtypes
@@ -99,53 +119,44 @@ print(table(sample_info$diag_cat))
 sarc_samples <- sample_info %>% filter(tissue_type != "Normal")
 tcga_sarc <- tcga_data[, colnames(tcga_data) %in% row.names(sarc_samples)]
 
-# Visualize raw read count distribution
-raw_counts <- assay(tcga_sarc, "unstranded")
-boxplot(raw_counts, outline = FALSE, xaxt="n", main="Raw Counts by Sample")
-
-# Extract expression data for fpkm_unstrand assay and visualize normalized read count distribution
-expr_data <- TCGAanalyze_Preprocessing(object = tcga_sarc, cor.cut = 0.6,  datatype = "fpkm_unstrand") 
-boxplot(expr_data, outline = FALSE, xaxt="n", main="FPKM Counts by Sample")
-
 # Assess for potential rRNA contamination by breaking down gene types
 gene_metadata <- as.data.frame(rowData(tcga_sarc))
 gene_type_counts <- table(gene_metadata$gene_type)
 gene_type_percent <- prop.table(gene_type_counts) * 100
-gene_type_sorted <- sort(gene_type_percent)
+detectable_pcts <- gene_type_percent[floor(gene_type_percent) > 0]
 # Bar plot
-wrapped_labels <- sapply(
-  names(gene_type_sorted),
-  function(x) paste(strwrap(x, width = 22), collapse = "\n")
-)
-par(mar = c(5, 12, 4, 2))
-barplot(
-  gene_type_sorted,
-  horiz = TRUE,
-  names.arg = wrapped_labels,
-  col = "steelblue",
-  main = "Gene Distribution by Type",
-  xlab = "Percentage of Genes (%)",
-  las = 1,
-  cex.names = 0.8
+gene_type_plot_code <- quote({
+  par(mar = c(5, 12, 4, 2))
+  barplot(
+    detectable_pcts,
+    horiz = TRUE,
+    # names.arg = wrapped_labels,
+    col = "steelblue",
+    main = "Gene Distribution by Type",
+    xlab = "Percentage of Genes (%)",
+    las = 1,
+    cex.names = 0.7,
+    cex.axis = 0.8
+  )
+})
+eval(gene_type_plot_code)
+# Save plot
+save_plot_png(
+  plot_fun = function(){
+    eval(gene_type_plot_code)
+  },
+  filename = "tlfs/gene_type_distribution.png"
 )
 
 # Total number of missing values
-# TODO: reorder as needed then finish write-up of this section
-sum(is.na(expr_data))
+print(paste("Total number of missing values in read count data:", sum(is.na(assay(tcga_sarc)))))
 ```
 
-## Data Pre-Processing
+## Normalization
 
 Group setup and normalization for differential gene expression analysis.
 ```{r normalize}
-library(SummarizedExperiment)
-library(dplyr)
-library(stringr)
 library(edgeR)
-library(gt)
-library(webshot2)
-
-# TODO: also do mean-variance plot before normalization, do some QC plots both before and after normalization
 
 # Create design matrix
 # Reference group is others subtype, treatment group is LMS
@@ -164,30 +175,42 @@ dge <- DGEList(
 keep <- filterByExpr(dge, design)
 dge <- dge[keep, , keep.lib.sizes = FALSE]
 
+# Visualize read count distribution prior to normalization
+pre_norm_boxplot_code <- quote({
+  boxplot(dge$counts, outline = FALSE, xaxt="n", main="Pre-Normalization Counts by Sample")
+})
+eval(pre_norm_boxplot_code)
+# Save plot
+save_plot_png(
+  plot_fun = function(){
+    eval(pre_norm_boxplot_code)
+  },
+  filename = "tlfs/pre_norm_counts_lms_vs_other.png"
+)
+
 # Normalize data
 dge_norm <- calcNormFactors(dge, method = "TMM")
 # Transform to logCPM
 dge_norm_log = voom(dge_norm, plot=TRUE)
+
+# Visualize FPKM distribution after normalization
+post_norm_boxplot_code <- quote({
+  boxplot(dge_norm_log$E, outline = FALSE, xaxt="n", main="FPKM Counts by Sample")
+})
+eval(post_norm_boxplot_code)
+# Save plot
+save_plot_png(
+  plot_fun = function(){
+    eval(post_norm_boxplot_code)
+  },
+  filename = "tlfs/post_norm_counts_lms_vs_other.png"
+)
 ```
 
 ## Principal Component Analysis
 
 PCA between groups with top 1000 genes of highest variance.
 ```{r}
-# Save image of plot
-save_plot_png <- function(plot_fun, filename,
-                          width = 6, height = 5, dpi = 300) {
-  
-  png(filename,
-      width = width,
-      height = height,
-      units = "in",
-      res = dpi)
-  
-  plot_fun()
-  
-  dev.off()
-}
 
 # Extract normalized counts
 counts_norm <- dge_norm_log$E
@@ -201,13 +224,16 @@ pca_all<-prcomp(t(expr_sorted[1:1000,]),retx=TRUE,scale=TRUE)
 summary(pca_all)$importance[, 1:10]
 
 # Plot 2D
-plot(pca_all$x[,1:2], col=as.numeric(group))
+pca_all_code <- quote({
+  plot(pca_all$x[,1:2], col=as.numeric(group))
+})
+eval(pca_all_code)
+# Save plot
 save_plot_png(
   plot_fun = function(){
-    plot(pca_all$x[,1:2], col=as.numeric(group), 
-         main = "PCA of LMS vs Other Sarcoma Types")
+    eval(pca_all_code)
   },
-  filename = "tlfs/figure_1.png"
+  filename = "pca_lms_vs_other.png"
 )
 ```
 
@@ -282,10 +308,36 @@ dge_subset <- DGEList(
 keep <- filterByExpr(dge_subset)
 dge_subset <- dge_subset[keep, , keep.lib.sizes = FALSE]
 
+# Visualize read count distribution prior to normalization
+pre_norm_boxplot_code <- quote({
+  boxplot(dge_subset$counts, outline = FALSE, xaxt="n", main="Pre-Normalization Counts by Sample")
+})
+eval(pre_norm_boxplot_code)
+# Save plot
+save_plot_png(
+  plot_fun = function(){
+    eval(pre_norm_boxplot_code)
+  },
+  filename = "tlfs/pre_norm_counts_lms.png"
+)
+
 # Normalize data
 dge_norm_subset <- calcNormFactors(dge_subset, method = "TMM")
 # Transform to logCPM
 dge_norm_log_subset = voom(dge_norm_subset, plot=TRUE)
+
+# Visualize FPKM distribution after normalization
+post_norm_boxplot_code <- quote({
+  boxplot(dge_norm_log_subset$E, outline = FALSE, xaxt="n", main="FPKM Counts by Sample")
+})
+eval(post_norm_boxplot_code)
+# Save plot
+save_plot_png(
+  plot_fun = function(){
+    eval(post_norm_boxplot_code)
+  },
+  filename = "tlfs/post_norm_counts_lms.png"
+)
 ```
 
 ## Hierarchical Clustering
