@@ -13,9 +13,8 @@ knitr::opts_chunk$set(message = FALSE)
 knitr::opts_chunk$set(warning = FALSE)
 ```
 
-# Transcriptomic Profiling
 
-## Data Download
+# Data Download
 
 Download transcriptomic data from TCGA-SARC project.
 ```{r}
@@ -42,7 +41,7 @@ if (file.exists("tcga_transcriptome_data.rds")){
 }
 ```
 
-## Quality Control
+# Quality Control
 
 Assess data quality.
 ```{r}
@@ -152,7 +151,7 @@ save_plot_png(
 print(paste("Total number of missing values in read count data:", sum(is.na(assay(tcga_sarc)))))
 ```
 
-## Normalization
+# Normalization
 
 Group setup and normalization for differential gene expression analysis.
 ```{r normalize}
@@ -207,7 +206,7 @@ save_plot_png(
 )
 ```
 
-## Batch Correction
+# Batch Correction
 
 ```{r}
 # Display barcodes, with center and sample/vial extracted
@@ -222,7 +221,7 @@ table(sarc_samples$center)
 table(sarc_samples$sample_and_vial)
 ```
 
-## Principal Component Analysis
+# Principal Component Analysis
 
 PCA between groups with top 1000 genes of highest variance.
 ```{r}
@@ -258,7 +257,7 @@ save_plot_png(
 )
 ```
 
-## Differential Gene Expression Analysis
+# Differential Gene Expression Analysis
 
 Differential gene expression analysis between LMS and other sarcoma subtypes.
 ```{r}
@@ -294,11 +293,11 @@ output_table(
   title = "Differentially Expressed Genes: LMS vs Other Sarcoma",
   subtitle = "Filtered for genes of interest",
   caption = "",
-  file_name = "tlfs/table_2.png"
+  file_name = "tlfs/dea_lms_vs_other.png"
 )
 ```
 
-## LMS Data Pre-Processing
+# LMS Data Normalization
 
 Extract LMS samples and re-normalize.
 ```{r}
@@ -350,7 +349,7 @@ save_plot_png(
 )
 ```
 
-## Hierarchical Clustering
+# Hierarchical Clustering
 
 Hierarchical clustering of LMS samples.
 ```{r}
@@ -427,16 +426,22 @@ counts_diff_100 <- dge_diff_100$E
 row.names(counts_diff_100) <- trim_ensembl(row.names(counts_diff_100))
 dist_mat_100 <- get_dist_mat(t(counts_diff_100))
 hc_complete_100 <- hc_cluster(dist_mat_100, "complete")
-cluster_plot(hc_complete_100)
+
+# Plot
+cluster_plot_code <- quote({
+  cluster_plot(hc_complete_100)
+})
+eval(cluster_plot_code)
+# Save plot
 save_plot_png(
   plot_fun = function(){
-    cluster_plot(hc_complete_100)
+    eval(cluster_plot_code)
   },
-  filename = "tlfs/figure_2.png"
+  filename = "tlfs/hc_lms.png"
 )
 ```
 
-## Heatmap
+# Heatmap
 
 Heatmap for hierarchical clustering of LMS samples.
 ```{r}
@@ -461,7 +466,8 @@ annotation_colors <- list(
 )
 
 # Use heatmap to visualize that 3 subtypes can be seen
-pheatmap(
+heatmap_code <- quote({
+  pheatmap(
   counts_diff_100,
   clustering_distance_rows = "euclidean",   # distance metric for genes
   clustering_distance_cols = "euclidean",   # distance metric for samples
@@ -474,24 +480,14 @@ pheatmap(
   annotation_colors = annotation_colors,
   main = "Hierarchical Clustering of RNA-seq Data"
 )
-
+})
+eval(heatmap_code)
+# Save plot
 save_plot_png(
   plot_fun = function(){
-    pheatmap(
-    counts_diff_100,
-    clustering_distance_rows = "euclidean",   # distance metric for genes
-    clustering_distance_cols = "euclidean",   # distance metric for samples
-    clustering_method = "complete",           # linkage method
-    color = colorRampPalette(c("blue", "white", "red"))(100),  # color gradient
-    show_rownames = FALSE,  # hide gene names if too many
-    show_colnames = FALSE,   # show sample names
-    annotation_col = annotation_col,
-    annotation_row = annotation_row,
-    annotation_colors = annotation_colors,
-    main = "Hierarchical Clustering of LMS RNA-seq Data"
-  )
+    eval(heatmap_code)
   },
-  filename = "tlfs/figure_3.png"
+  filename = "tlfs/heatmap_lms.png"
 )
 
 # Show how many samples in each "molecular subtype"
@@ -503,11 +499,11 @@ output_table(
   title = "Cluster Assignments of LMS Samples",
   subtitle = "",
   caption = "",
-  file_name = "tlfs/table_4.png"
+  file_name = "tlfs/cluster_assignments.png"
 )
 ```
 
-## PCA for LMS
+# PCA for LMS
 
 PCA for LMS samples with top 1000 genes of highest variance.
 ```{r}
@@ -528,12 +524,121 @@ phenotype_data <- phenotype_data %>%
     Cluster == "2" ~ "purple",
     Cluster == "3" ~ "green"
   ))
-plot(pca_lms$x[,1:2], col=phenotype_data$Color)
+
+pca_lms_code <- quote({
+  plot(pca_lms$x[,1:2], col=phenotype_data$Color)
+})
+eval(pca_lms_code)
+# Save plot
 save_plot_png(
   plot_fun = function(){
-    plot(pca_lms$x[,1:2], col=phenotype_data$Color,
-         main="PCA of LMS Molecular Subtypes")
+    eval(pca_lms_code)
   },
-  filename = "tlfs/figure_4.png"
+  filename = "tlfs/pca_lms.png"
+)
+```
+
+# BP Term Enrichment Analysis for Gene Clusters
+
+## Gene Cluster 1 (Orange)
+```{r}
+library(clusterProfiler)
+library(org.Hs.eg.db)
+
+# Enrichment analysis function
+gsea_go <- function(genes, background, p_cutoff){
+  gsea_results <- enrichGO(
+    gene     = genes,
+    universe      = background,
+    OrgDb        = org.Hs.eg.db,
+    ont          = "BP", 
+    keyType      = "ENSEMBL"
+  )
+  gsea_df <- as.data.frame(gsea_results) %>%
+    filter(p.adjust <= p_cutoff)
+  return(gsea_df)
+}
+
+# Trim suffix
+row.names(annotation_row) <- sub("\\..*$", "", row.names(annotation_row))
+
+# orange genes = cluster 1
+expr_data_all <- dge_norm_log_subset$E
+rownames(expr_data_all) <- sub("\\..*$", "", rownames(expr_data_all))
+cluster_1_genes <- annotation_row %>% filter(Cluster == "1")
+cluster_1_go <- gsea_go(row.names(cluster_1_genes), rownames(expr_data_all), 0.05)
+output_table(
+  table = cluster_1_go %>% dplyr::select(Description, FoldEnrichment, p.adjust),
+  title = "GO Biological Process Enrichment in Gene Cluster 1",
+  subtitle = "",
+  caption = "",
+  file_name = "tlfs/bp_enrich_cl1.png"
+)
+
+```
+
+## Gene Cluster 2 (Purple)
+
+```{r}
+# purple genes = cluster 2
+cluster_2_genes <- annotation_row %>% filter(Cluster == "2")
+cluster_2_go <- gsea_go(row.names(cluster_2_genes), rownames(expr_data_all), 0.05)
+output_table(
+  table = cluster_2_go %>% dplyr::select(Description, FoldEnrichment, p.adjust),
+  title = "GO Biological Process Enrichment in Cluster 2",
+  subtitle = "",
+  caption = "",
+  file_name = "tlfs/bp_enrich_cl2.png"
+)
+```
+
+## Gene Cluster 3 (Green)
+
+```{r}
+# green genes = cluster 3
+cluster_3_genes <- annotation_row %>% filter(Cluster == "3")
+cluster_3_go <- gsea_go(row.names(cluster_3_genes), rownames(expr_data_all), 0.05)
+output_table(
+  table = cluster_3_go[1:15, ] %>% dplyr::select(Description, FoldEnrichment, p.adjust),
+  title = "GO Biological Process Enrichment in Cluster 3",
+  subtitle = "",
+  caption = "",
+  file_name = "tlfs/bp_enrich_cl3.png"
+)
+```
+
+## Gene Cluster 4 (Pink)
+
+```{r}
+# pink genes = cluster 4.
+cluster_4_genes <- annotation_row %>% filter(Cluster == "4")
+cluster_4_go <- gsea_go(row.names(cluster_4_genes), rownames(expr_data_all), 0.05)
+output_table(
+  table = cluster_4_go[1:15, ] %>% dplyr::select(Description, FoldEnrichment, p.adjust),
+  title = "GO Biological Process Enrichment in Cluster 4",
+  subtitle = "",
+  caption = "",
+  file_name = "tlfs/bp_enrich_cl4.png"
+)
+```
+
+# Cluster Tissue Types
+
+```{r}
+# Merge cluster membership with other sample info
+annotated_samples <- left_join(needed_samples, phenotype_data, by = "barcode")
+
+# Compare to tissue
+annotated_samples <- annotated_samples %>% mutate(
+  tissue_abbr = ifelse(tissue_or_organ_of_origin == "Uterus, NOS" | tissue_or_organ_of_origin == "Myometrium",
+         "ULMS", "STLMS")
+)
+table_tissue <- table(annotated_samples$Cluster, annotated_samples$tissue_abbr)
+output_table(
+  table = table_tissue,
+  title = "LMS Tissue Types Per Cluster",
+  subtitle = "",
+  caption = "",
+  file_name = "tlfs/cluster_tissue_types.png"
 )
 ```

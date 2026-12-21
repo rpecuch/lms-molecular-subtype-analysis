@@ -1,4 +1,4 @@
-# Output files
+# TCGA files
 GDCdata/
 MANIFEST*txt
 *.rds
