@@ -13,7 +13,9 @@ knitr::opts_chunk$set(message = FALSE)
 knitr::opts_chunk$set(warning = FALSE)
 ```
 
-# Data Downloads
+# Transcriptomic Profiling
+
+## Data Download
 
 Download transcriptomic data from TCGA-SARC project.
 ```{r}
@@ -40,7 +42,7 @@ if (file.exists("tcga_transcriptome_data.rds")){
 }
 ```
 
-# Data Pre-Processing
+## Data Pre-Processing
 
 Group setup and normalization for differential gene expression analysis.
 ```{r normalize}
@@ -127,7 +129,7 @@ dge_norm <- calcNormFactors(dge, method = "TMM")
 dge_norm_log = voom(dge_norm, plot=TRUE)
 ```
 
-# Principal Component Analysis
+## Principal Component Analysis
 
 PCA between groups with top 1000 genes of highest variance.
 ```{r}
@@ -168,7 +170,7 @@ save_plot_png(
 )
 ```
 
-# Differential Gene Expression Analysis
+## Differential Gene Expression Analysis
 
 Differential gene expression analysis between LMS and other sarcoma subtypes.
 ```{r}
@@ -219,7 +221,7 @@ output_table(
 )
 ```
 
-# LMS Data Pre-Processing
+## LMS Data Pre-Processing
 
 Extract LMS samples and re-normalize.
 ```{r}
@@ -331,7 +333,7 @@ save_plot_png(
 )
 ```
 
-# Heatmap
+## Heatmap
 
 Heatmap for hierarchical clustering of LMS samples.
 ```{r}
@@ -402,7 +404,7 @@ output_table(
 )
 ```
 
-# PCA for LMS
+## PCA for LMS
 
 PCA for LMS samples with top 1000 genes of highest variance.
 ```{r}
