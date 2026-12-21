@@ -1,5 +1,5 @@
 ---
-title: "Leiomyosarcoma Transcriptomic-Genomic Associations"
+title: "Leiomyosarcoma Transcriptomic Subtype Analysis"
 author: "Author: Rita Pecuch"
 output:
   html_document:
@@ -42,17 +42,10 @@ if (file.exists("tcga_transcriptome_data.rds")){
 }
 ```
 
-## Data Pre-Processing
+## Quality Control
 
-Group setup and normalization for differential gene expression analysis.
-```{r normalize}
-library(SummarizedExperiment)
-library(dplyr)
-library(stringr)
-library(edgeR)
-library(gt)
-library(webshot2)
-
+Assess data quality.
+```{r}
 # Define diagnosis grouping function
 add_diag_cat <- function(df){
   # LMS or other
@@ -105,6 +98,54 @@ print(table(sample_info$diag_cat))
 # Filter out normal samples
 sarc_samples <- sample_info %>% filter(tissue_type != "Normal")
 tcga_sarc <- tcga_data[, colnames(tcga_data) %in% row.names(sarc_samples)]
+
+# Visualize raw read count distribution
+raw_counts <- assay(tcga_sarc, "unstranded")
+boxplot(raw_counts, outline = FALSE, xaxt="n", main="Raw Counts by Sample")
+
+# Extract expression data for fpkm_unstrand assay and visualize normalized read count distribution
+expr_data <- TCGAanalyze_Preprocessing(object = tcga_sarc, cor.cut = 0.6,  datatype = "fpkm_unstrand") 
+boxplot(expr_data, outline = FALSE, xaxt="n", main="FPKM Counts by Sample")
+
+# Assess for potential rRNA contamination by breaking down gene types
+gene_metadata <- as.data.frame(rowData(tcga_sarc))
+gene_type_counts <- table(gene_metadata$gene_type)
+gene_type_percent <- prop.table(gene_type_counts) * 100
+gene_type_sorted <- sort(gene_type_percent)
+# Bar plot
+wrapped_labels <- sapply(
+  names(gene_type_sorted),
+  function(x) paste(strwrap(x, width = 22), collapse = "\n")
+)
+par(mar = c(5, 12, 4, 2))
+barplot(
+  gene_type_sorted,
+  horiz = TRUE,
+  names.arg = wrapped_labels,
+  col = "steelblue",
+  main = "Gene Distribution by Type",
+  xlab = "Percentage of Genes (%)",
+  las = 1,
+  cex.names = 0.8
+)
+
+# Total number of missing values
+# TODO: reorder as needed then finish write-up of this section
+sum(is.na(expr_data))
+```
+
+## Data Pre-Processing
+
+Group setup and normalization for differential gene expression analysis.
+```{r normalize}
+library(SummarizedExperiment)
+library(dplyr)
+library(stringr)
+library(edgeR)
+library(gt)
+library(webshot2)
+
+# TODO: also do mean-variance plot before normalization, do some QC plots both before and after normalization
 
 # Create design matrix
 # Reference group is others subtype, treatment group is LMS
