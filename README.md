@@ -43,3 +43,5 @@ renv::restore()
 ## Code Execution
 
 Open the lms_analysis.Rmd file. Select Knit to run all analysis steps, or alternatively execute each code chunk in order.
+
+Note: If using the Knit option, in order to ensure that the correct environment will be used, please first select Knit --> Knit Directory and select "Project Directory".

@@ -9,6 +9,7 @@ output:
 ``` {r setup, include=FALSE}
 # Set global chunk options
 library(knitr)
+# knitr::opts_knit$set(root.dir = renv::project())
 knitr::opts_chunk$set(message = FALSE)
 knitr::opts_chunk$set(warning = FALSE)
 ```
@@ -49,6 +50,7 @@ library(SummarizedExperiment)
 library(gt)
 library(dplyr)
 library(stringr)
+library(webshot2)
 
 # Define diagnosis grouping function
 add_diag_cat <- function(df){
