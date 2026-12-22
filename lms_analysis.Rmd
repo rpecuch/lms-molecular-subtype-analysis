@@ -158,7 +158,7 @@ Group setup and normalization for differential gene expression analysis.
 library(edgeR)
 
 # Create design matrix
-# Reference group is others subtype, treatment group is LMS
+# Reference group is other subtypes, treatment group is LMS
 group <- factor(sarc_samples$diag_cat)
 group <- relevel(group, ref = "Other")
 design = model.matrix(~ group)
@@ -223,7 +223,7 @@ table(sarc_samples$sample_and_vial)
 
 # Principal Component Analysis
 
-PCA between groups with top 1000 genes of highest variance.
+Principal component analysis (PCA) between groups with top 1000 genes of highest variance.
 ```{r}
 
 # Extract normalized counts
