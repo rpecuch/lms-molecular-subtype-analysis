@@ -1,0 +1,644 @@
+---
+title: "Leiomyosarcoma Transcriptomic Subtype Analysis"
+author: "Author: Rita Pecuch"
+output:
+  html_document:
+    toc: true
+---
+
+``` {r setup, include=FALSE}
+# Set global chunk options
+library(knitr)
+knitr::opts_chunk$set(message = FALSE)
+knitr::opts_chunk$set(warning = FALSE)
+```
+
+
+# Data Download
+
+Download transcriptomic data from TCGA-SARC project.
+```{r}
+library(TCGAbiolinks)
+
+# Load TCGA transcriptomic data
+if (file.exists("tcga_transcriptome_data.rds")){
+  tcga_data <- readRDS("tcga_transcriptome_data.rds")
+} else{
+  # Download RNA seq samples
+  project <- "TCGA-SARC"
+  AllSamples <- GDCquery(project = project,
+                           data.category = "Transcriptome Profiling",
+                           data.type = "Gene Expression Quantification",
+                           workflow.type = "STAR - Counts"
+                         )
+  GDCdownload(AllSamples)
+  
+  # Load downloaded data
+  tcga_data <- GDCprepare(AllSamples)
+  
+  # Save to RDS
+  saveRDS(tcga_data, file = "tcga_transcriptome_data.rds")
+}
+```
+
+# Quality Control
+
+Assess data quality.
+```{r}
+library(SummarizedExperiment)
+library(gt)
+library(dplyr)
+library(stringr)
+
+# Define diagnosis grouping function
+add_diag_cat <- function(df){
+  # LMS or other
+  df %>% mutate(
+    diag_cat = case_when(
+      tissue_type == "Normal" ~ "Normal",
+      str_detect(tolower(df$primary_diagnosis), "leiomyosarcoma") ~ "LMS",
+      .default = "Other"
+    )
+  )
+}
+
+# Save table as image
+output_table <- function(table, title, subtitle, caption, file_name){
+  df <- as.data.frame(table)
+  tbl <- gt(df) |>
+    tab_header(
+      title = title,
+      subtitle = subtitle
+    ) |>
+    tab_source_note(
+      source_note = caption
+    )
+  
+  gtsave(tbl, file_name)
+}
+
+# Save image of plot
+save_plot_png <- function(plot_fun, filename,
+                          width = 6, height = 5, dpi = 300) {
+  
+  png(filename,
+      width = width,
+      height = height,
+      units = "in",
+      res = dpi)
+  
+  plot_fun()
+  
+  dev.off()
+}
+
+# Show why differential expression between normal vs tumor not appropriate for this data
+sample_info <- as.data.frame(colData(tcga_data))
+print("Breakdown of tissue types:")
+print(table(sample_info$tissue_type))
+dir.create("tlfs", recursive = TRUE)
+output_table(
+  table = table(sample_info$tissue_type),
+  title = "TCGA-SARC Tissue Types",
+  subtitle = "",
+  caption = "",
+  file_name = "tlfs/tcga_sarc_tissue_types.png"
+)
+
+# Analyze sample sizes by diagnosis. purpose to show breakdown of histological subtypes
+print("Breakdown of primary diagnoses:")
+print(table(sample_info$primary_diagnosis))
+
+# Place into high-level diagnosis groups
+sample_info <- add_diag_cat(sample_info)
+print("Breakdown of high-level diagnoses:")
+print(table(sample_info$diag_cat))
+
+# Filter out normal samples
+sarc_samples <- sample_info %>% filter(tissue_type != "Normal")
+tcga_sarc <- tcga_data[, colnames(tcga_data) %in% row.names(sarc_samples)]
+
+# Assess for potential rRNA contamination by breaking down gene types
+gene_metadata <- as.data.frame(rowData(tcga_sarc))
+gene_type_counts <- table(gene_metadata$gene_type)
+gene_type_percent <- prop.table(gene_type_counts) * 100
+detectable_pcts <- gene_type_percent[floor(gene_type_percent) > 0]
+# Bar plot
+gene_type_plot_code <- quote({
+  par(mar = c(5, 12, 4, 2))
+  barplot(
+    detectable_pcts,
+    horiz = TRUE,
+    # names.arg = wrapped_labels,
+    col = "steelblue",
+    main = "Gene Distribution by Type",
+    xlab = "Percentage of Genes (%)",
+    las = 1,
+    cex.names = 0.7,
+    cex.axis = 0.8
+  )
+})
+eval(gene_type_plot_code)
+# Save plot
+save_plot_png(
+  plot_fun = function(){
+    eval(gene_type_plot_code)
+  },
+  filename = "tlfs/gene_type_distribution.png"
+)
+
+# Total number of missing values
+print(paste("Total number of missing values in read count data:", sum(is.na(assay(tcga_sarc)))))
+```
+
+# Normalization
+
+Group setup and normalization for differential gene expression analysis.
+```{r normalize}
+library(edgeR)
+
+# Create design matrix
+# Reference group is other subtypes, treatment group is LMS
+group <- factor(sarc_samples$diag_cat)
+group <- relevel(group, ref = "Other")
+design = model.matrix(~ group)
+
+# Assemble a DGEList object
+dge <- DGEList(
+  counts = assay(tcga_sarc),
+  samples = colData(tcga_sarc),
+  genes = as.data.frame(rowData(tcga_sarc))
+)
+
+# Determine which genes have sufficiently large counts to be retained in a statistical analysis
+keep <- filterByExpr(dge, design)
+dge <- dge[keep, , keep.lib.sizes = FALSE]
+
+# Visualize read count distribution prior to normalization
+pre_norm_boxplot_code <- quote({
+  boxplot(dge$counts, outline = FALSE, xaxt="n", main="Pre-Normalization Counts by Sample")
+})
+eval(pre_norm_boxplot_code)
+# Save plot
+save_plot_png(
+  plot_fun = function(){
+    eval(pre_norm_boxplot_code)
+  },
+  filename = "tlfs/pre_norm_counts_lms_vs_other.png"
+)
+
+# Normalize data
+dge_norm <- calcNormFactors(dge, method = "TMM")
+# Transform to logCPM
+dge_norm_log = voom(dge_norm, plot=TRUE)
+
+# Visualize FPKM distribution after normalization
+post_norm_boxplot_code <- quote({
+  boxplot(dge_norm_log$E, outline = FALSE, xaxt="n", main="FPKM Counts by Sample")
+})
+eval(post_norm_boxplot_code)
+# Save plot
+save_plot_png(
+  plot_fun = function(){
+    eval(post_norm_boxplot_code)
+  },
+  filename = "tlfs/post_norm_counts_lms_vs_other.png"
+)
+```
+
+# Batch Correction
+
+```{r}
+# Display barcodes, with center and sample/vial extracted
+sarc_samples <- sarc_samples %>%
+  mutate(
+    center = substring(barcode, nchar(barcode)-1),
+    sample_and_vial = substr(barcode, 14, 16)
+  )
+# Demonstrate why no further batch correction was applied
+print("Breakdown of centers and vials:")
+table(sarc_samples$center)
+table(sarc_samples$sample_and_vial)
+```
+
+# Principal Component Analysis
+
+Principal component analysis (PCA) between groups with top 1000 genes of highest variance.
+```{r}
+
+# Extract normalized counts
+counts_norm <- dge_norm_log$E
+
+# Filter out low variance genes
+counts_var <- apply(counts_norm, 1, var)
+expr_sorted <- counts_norm[order(counts_var, decreasing = TRUE), ]
+
+# PCA on top 1000 genes with most variance
+pca_all<-prcomp(t(expr_sorted[1:1000,]),retx=TRUE,scale=TRUE)
+summary(pca_all)$importance[, 1:10]
+
+# Plot 2D
+pca_all_code <- quote({
+  plot(pca_all$x[,1:2], col=as.numeric(group))
+  
+  legend("topright",
+       legend = levels(as.factor(group)),
+       col = 1:length(levels(as.factor(group))),
+       pch = 19,
+       title = "Group")
+})
+eval(pca_all_code)
+# Save plot
+save_plot_png(
+  plot_fun = function(){
+    eval(pca_all_code)
+  },
+  filename = "tlfs/pca_lms_vs_other.png"
+)
+```
+
+# Differential Gene Expression Analysis
+
+Differential gene expression analysis between LMS and other sarcoma subtypes.
+```{r}
+library(limma)
+
+# Fit linear models
+fit <- lmFit(dge_norm_log, design)
+# Apply empirical Bayes moderation
+fit <- eBayes(fit)
+
+# Extract differentially expressed genes based on FC and p-value cutoff
+topGenes <- topTable(fit, coef=ncol(design), number=Inf, lfc=2, p.value=0.01, sort.by="p")
+print(paste0("Numer of differentially expressed genes fitting cutoff critiera: ", nrow(topGenes)))
+
+# Check for presence of key differentiated genes in LMS vs normal mentioned in the literature:
+print("TP53" %in% topGenes$gene_name) # false
+print("RB1" %in% topGenes$gene_name) # false
+print("PTEN" %in% topGenes$gene_name) # false
+print("ATRX" %in% topGenes$gene_name) # false
+
+# Check for presence of differentiating genes (between subtypes) mentioned in literature:
+print("ARL4C" %in% topGenes$gene_name) # false
+print("CASQ2" %in% topGenes$gene_name) # true
+print("LMOD1" %in% topGenes$gene_name) # true
+
+# Check for present of genes differentiating LMS vs other sarcomas mentionted in literature:
+print("MYLK" %in% topGenes$gene_name) # true
+print("MYH11" %in% topGenes$gene_name) # true
+print("ACTG2" %in% topGenes$gene_name) # true
+
+output_table(
+  table = topGenes %>% filter(gene_name %in% c("CASQ2", "LMOD1", "MYLK", "MYH11", "ACTG2")) %>% select(gene_name, logFC, adj.P.Val),
+  title = "Differentially Expressed Genes: LMS vs Other Sarcoma",
+  subtitle = "Filtered for genes of interest",
+  caption = "",
+  file_name = "tlfs/dea_lms_vs_other.png"
+)
+```
+
+# LMS Data Normalization
+
+Extract LMS samples and re-normalize.
+```{r}
+# Filter TCGA data for only needed samples
+needed_samples <- sarc_samples %>%
+  filter(diag_cat == "LMS")
+tcga_subset <- tcga_data[, colnames(tcga_data) %in% needed_samples$barcode]
+
+# Assemble a DGEList object
+dge_subset <- DGEList(
+  counts = assay(tcga_subset),
+  samples = colData(tcga_subset),
+  genes = as.data.frame(rowData(tcga_subset))
+)
+
+# Determine which genes have sufficiently large counts to be retained in a statistical analysis
+keep <- filterByExpr(dge_subset)
+dge_subset <- dge_subset[keep, , keep.lib.sizes = FALSE]
+
+# Visualize read count distribution prior to normalization
+pre_norm_boxplot_code <- quote({
+  boxplot(dge_subset$counts, outline = FALSE, xaxt="n", main="Pre-Normalization Counts by Sample")
+})
+eval(pre_norm_boxplot_code)
+# Save plot
+save_plot_png(
+  plot_fun = function(){
+    eval(pre_norm_boxplot_code)
+  },
+  filename = "tlfs/pre_norm_counts_lms.png"
+)
+
+# Normalize data
+dge_norm_subset <- calcNormFactors(dge_subset, method = "TMM")
+# Transform to logCPM
+dge_norm_log_subset = voom(dge_norm_subset, plot=TRUE)
+
+# Visualize FPKM distribution after normalization
+post_norm_boxplot_code <- quote({
+  boxplot(dge_norm_log_subset$E, outline = FALSE, xaxt="n", main="FPKM Counts by Sample")
+})
+eval(post_norm_boxplot_code)
+# Save plot
+save_plot_png(
+  plot_fun = function(){
+    eval(post_norm_boxplot_code)
+  },
+  filename = "tlfs/post_norm_counts_lms.png"
+)
+```
+
+# Hierarchical Clustering
+
+Hierarchical clustering of LMS samples.
+```{r}
+library(tibble)
+
+trim_ensembl <- function(to_trim){
+  if (class(to_trim) == "data.frame"){
+    rownames(to_trim) <- sub("\\..*$", "", rownames(to_trim))
+  } else{
+    to_trim <- sub("\\..*$", "", to_trim)
+  }
+  return(to_trim)
+}
+
+# Define functions needed for clustering analysis
+get_dist_mat <- function(count_data){
+  # Compute distance matrix
+  dist(count_data)
+}
+
+hc_cluster <- function(dist_mat, method){
+  # Perform clustering
+  hclust(dist_mat, method = method)
+}
+
+cluster_plot <- function(hc){
+  # Determine if by sample or by gene
+  hc_type <- ifelse(str_detect(hc$labels[1], "TCGA"), "sample", "gene")
+  # Plot clusters
+  plot(hc, labels = FALSE, main = paste0(hc$method, " hierarchical clustering by ", hc_type))
+}
+
+get_cluster_assignments <- function(hc, k, meta_df){
+  # Extract cluster assignments
+  clusters <- cutree(hc, k = k)
+  
+  cluster_df <- data.frame(
+    id = names(clusters),
+    stringsAsFactors = FALSE
+  )
+  cluster_df[[paste0("cluster_", k)]] <- clusters
+  
+  # Join to metadata
+  meta_with_clusters <- meta_df %>%
+    tibble::rownames_to_column("id") %>%
+    left_join(cluster_df, by = "id")
+  
+  # Reset row names
+  meta_with_clusters <- meta_with_clusters %>%
+    tibble::column_to_rownames("id")
+  
+  return(meta_with_clusters)
+}
+
+analyze_clusters <- function(df, cluster_col, feature){
+  df %>%
+    group_by({{ cluster_col }}, {{ feature }}) %>%
+    summarise(n = n(), .groups = "drop") %>%
+    arrange({{ cluster_col }}, desc(n))
+}
+
+order_df <- function(df, column, decreasing=F) {
+  df[order(df[[column]], decreasing = decreasing), , drop = FALSE]
+}
+
+# Clustering with all differentially expressed genes
+# Note that not all the genes that were differentially expressed between conditions were deemed with high enough counts in LMS to keep
+genes_to_keep <- intersect(rownames(dge_norm_log_subset), rownames(topGenes))
+
+# Clustering with top 100 differentially expressed genes
+topGenes_filtered <- topGenes[rownames(topGenes) %in% genes_to_keep, ]
+dge_diff_100 <- dge_norm_log_subset[rownames(topGenes_filtered)[1:100], , keep.lib.sizes = FALSE]
+counts_diff_100 <- dge_diff_100$E
+row.names(counts_diff_100) <- trim_ensembl(row.names(counts_diff_100))
+dist_mat_100 <- get_dist_mat(t(counts_diff_100))
+hc_complete_100 <- hc_cluster(dist_mat_100, "complete")
+
+# Plot
+cluster_plot_code <- quote({
+  cluster_plot(hc_complete_100)
+})
+eval(cluster_plot_code)
+# Save plot
+save_plot_png(
+  plot_fun = function(){
+    eval(cluster_plot_code)
+  },
+  filename = "tlfs/hc_lms.png"
+)
+```
+
+# Heatmap
+
+Heatmap for hierarchical clustering of LMS samples.
+```{r}
+library(pheatmap)
+
+# Sample cluster assignments and colors
+num_clusters <- 3
+# Generate a vector of cluster assignments based on dendrogram cut
+col_clusters <- cutree(hc_complete_100, k = num_clusters)
+# Convert cluster assignments into a data frame for annotation
+annotation_col <- data.frame(Cluster = factor(col_clusters))
+rownames(annotation_col) <- colnames(counts_diff_100)
+
+# Gene cluster assignments and colors
+dist_mat_genes <- get_dist_mat(counts_diff_100)
+hc_complete_genes <- hc_cluster(dist_mat_genes, "complete")
+row_clusters <- cutree(hc_complete_genes, k=4)
+annotation_row <- data.frame(Cluster = factor(row_clusters))
+rownames(annotation_row) <- row.names(counts_diff_100)
+annotation_colors <- list(
+  Cluster = c("1" = "orange", "2" = "purple", "3" = "green", "4" = "pink")
+)
+
+# Use heatmap to visualize that 3 subtypes can be seen
+heatmap_code <- quote({
+  pheatmap(
+  counts_diff_100,
+  clustering_distance_rows = "euclidean",   # distance metric for genes
+  clustering_distance_cols = "euclidean",   # distance metric for samples
+  clustering_method = "complete",           # linkage method
+  color = colorRampPalette(c("blue", "white", "red"))(100),  # color gradient
+  show_rownames = FALSE,  # hide gene names if too many
+  show_colnames = FALSE,   # show sample names
+  annotation_col = annotation_col,
+  annotation_row = annotation_row,
+  annotation_colors = annotation_colors,
+  main = "Hierarchical Clustering of RNA-seq Data"
+)
+})
+eval(heatmap_code)
+# Save plot
+save_plot_png(
+  plot_fun = function(){
+    eval(heatmap_code)
+  },
+  filename = "tlfs/heatmap_lms.png"
+)
+
+# Show how many samples in each "molecular subtype"
+phenotype_data <- annotation_col %>%
+    tibble::rownames_to_column("barcode")
+table(phenotype_data$Cluster)
+output_table(
+  table = table(phenotype_data$Cluster),
+  title = "Cluster Assignments of LMS Samples",
+  subtitle = "",
+  caption = "",
+  file_name = "tlfs/cluster_assignments.png"
+)
+```
+
+# PCA for LMS
+
+PCA for LMS samples with top 1000 genes of highest variance.
+```{r}
+# Extract normalized counts
+counts_norm_lms <- dge_norm_log_subset$E
+
+# Filter out low variance genes
+counts_var <- apply(counts_norm_lms, 1, var)
+expr_sorted_lms <- counts_norm_lms[order(counts_var, decreasing = TRUE), ]
+
+# PCA on top 1000 genes with most variance
+pca_lms<-prcomp(t(expr_sorted_lms[1:1000,]),retx=TRUE,scale=TRUE)
+summary(pca_lms)$importance[, 1:10]
+# Plot 2D to show separation between LMS subtypes (colored same way as hierarchical clustering)
+phenotype_data <- phenotype_data %>%
+  mutate(Color = case_when(
+    Cluster == "1" ~ "orange",
+    Cluster == "2" ~ "purple",
+    Cluster == "3" ~ "green"
+  ))
+
+pca_lms_code <- quote({
+  plot(pca_lms$x[,1:2], col=phenotype_data$Color)
+})
+eval(pca_lms_code)
+# Save plot
+save_plot_png(
+  plot_fun = function(){
+    eval(pca_lms_code)
+  },
+  filename = "tlfs/pca_lms.png"
+)
+```
+
+# BP Term Enrichment Analysis for Gene Clusters
+
+## Gene Cluster 1 (Orange)
+```{r}
+library(clusterProfiler)
+library(org.Hs.eg.db)
+
+# Enrichment analysis function
+gsea_go <- function(genes, background, p_cutoff){
+  gsea_results <- enrichGO(
+    gene     = genes,
+    universe      = background,
+    OrgDb        = org.Hs.eg.db,
+    ont          = "BP", 
+    keyType      = "ENSEMBL"
+  )
+  gsea_df <- as.data.frame(gsea_results) %>%
+    filter(p.adjust <= p_cutoff)
+  return(gsea_df)
+}
+
+# Trim suffix
+row.names(annotation_row) <- sub("\\..*$", "", row.names(annotation_row))
+
+# orange genes = cluster 1
+expr_data_all <- dge_norm_log_subset$E
+rownames(expr_data_all) <- sub("\\..*$", "", rownames(expr_data_all))
+cluster_1_genes <- annotation_row %>% filter(Cluster == "1")
+cluster_1_go <- gsea_go(row.names(cluster_1_genes), rownames(expr_data_all), 0.05)
+output_table(
+  table = cluster_1_go %>% dplyr::select(Description, FoldEnrichment, p.adjust),
+  title = "GO Biological Process Enrichment in Gene Cluster 1",
+  subtitle = "",
+  caption = "",
+  file_name = "tlfs/bp_enrich_cl1.png"
+)
+
+```
+
+## Gene Cluster 2 (Purple)
+
+```{r}
+# purple genes = cluster 2
+cluster_2_genes <- annotation_row %>% filter(Cluster == "2")
+cluster_2_go <- gsea_go(row.names(cluster_2_genes), rownames(expr_data_all), 0.05)
+output_table(
+  table = cluster_2_go %>% dplyr::select(Description, FoldEnrichment, p.adjust),
+  title = "GO Biological Process Enrichment in Cluster 2",
+  subtitle = "",
+  caption = "",
+  file_name = "tlfs/bp_enrich_cl2.png"
+)
+```
+
+## Gene Cluster 3 (Green)
+
+```{r}
+# green genes = cluster 3
+cluster_3_genes <- annotation_row %>% filter(Cluster == "3")
+cluster_3_go <- gsea_go(row.names(cluster_3_genes), rownames(expr_data_all), 0.05)
+output_table(
+  table = cluster_3_go[1:15, ] %>% dplyr::select(Description, FoldEnrichment, p.adjust),
+  title = "GO Biological Process Enrichment in Cluster 3",
+  subtitle = "",
+  caption = "",
+  file_name = "tlfs/bp_enrich_cl3.png"
+)
+```
+
+## Gene Cluster 4 (Pink)
+
+```{r}
+# pink genes = cluster 4.
+cluster_4_genes <- annotation_row %>% filter(Cluster == "4")
+cluster_4_go <- gsea_go(row.names(cluster_4_genes), rownames(expr_data_all), 0.05)
+output_table(
+  table = cluster_4_go[1:15, ] %>% dplyr::select(Description, FoldEnrichment, p.adjust),
+  title = "GO Biological Process Enrichment in Cluster 4",
+  subtitle = "",
+  caption = "",
+  file_name = "tlfs/bp_enrich_cl4.png"
+)
+```
+
+# Cluster Tissue Types
+
+```{r}
+# Merge cluster membership with other sample info
+annotated_samples <- left_join(needed_samples, phenotype_data, by = "barcode")
+
+# Compare to tissue
+annotated_samples <- annotated_samples %>% mutate(
+  tissue_abbr = ifelse(tissue_or_organ_of_origin == "Uterus, NOS" | tissue_or_organ_of_origin == "Myometrium",
+         "ULMS", "STLMS")
+)
+table_tissue <- table(annotated_samples$Cluster, annotated_samples$tissue_abbr)
+output_table(
+  table = table_tissue,
+  title = "LMS Tissue Types Per Cluster",
+  subtitle = "",
+  caption = "",
+  file_name = "tlfs/cluster_tissue_types.png"
+)
+```
